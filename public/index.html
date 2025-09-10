@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>Pine Cone</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900">
+<div class="max-w-3xl mx-auto p-6" x-data="pinecone()">
+    <h1 class="text-2xl font-bold mb-4">🌲 Pine Cone</h1>
+
+    <!-- Session management -->
+    <div class="grid md:grid-cols-2 gap-4 mb-4">
+        <div class="bg-white rounded-xl shadow p-4">
+            <div class="text-sm font-medium mb-1">Your name</div>
+            <input x-model="name" placeholder="e.g. Nimai" class="w-full border rounded px-3 py-2" />
+            <div class="text-sm font-medium mt-3 mb-1">Session</div>
+            <div class="flex gap-2">
+                <input x-model="session" placeholder="default" class="w-full border rounded px-3 py-2" />
+                <button @click="createSession()" class="px-3 py-2 rounded bg-slate-700 text-white">Create</button>
+            </div>
+            <button @click="connect()" class="mt-3 px-3 py-2 rounded bg-slate-900 text-white">Connect</button>
+            <p class="text-sm text-slate-600 mt-2" x-text="status"></p>
+        </div>
+
+        <div class="bg-white rounded-xl shadow p-4">
+            <div class="flex items-center justify-between mb-2">
+                <div class="font-medium">Existing sessions</div>
+                <button @click="loadSessions()" class="text-sm underline">Refresh</button>
+            </div>
+            <template x-if="sessions.length === 0">
+                <div class="text-slate-500 text-sm">No sessions yet.</div>
+            </template>
+            <ul class="divide-y">
+                <template x-for="s in sessions" :key="s">
+                    <li class="py-2 flex items-center justify-between">
+                        <span :class="s === session ? 'font-semibold' : ''" x-text="s"></span>
+                        <button @click="joinSession(s)" class="text-sm px-2 py-1 rounded bg-slate-800 text-white">Join</button>
+                    </li>
+                </template>
+            </ul>
+        </div>
+    </div>
+
+    <!-- Cone panel -->
+    <div class="bg-white rounded-xl shadow p-4 mb-4">
+        <div class="flex items-center justify-between">
+            <div>
+                <div class="text-sm text-slate-500">Current holder</div>
+                <div class="text-xl font-semibold" x-text="state.holder || '— none —'"></div>
+                <template x-if="state.holder">
+                    <div class="text-sm text-slate-600 mt-1">
+                        <span>Timeout:</span>
+                        <span x-text="ttlDisplay()"></span>
+                    </div>
+                </template>
+            </div>
+            <div class="space-x-2">
+                <template x-if="state.holder === name">
+                    <button @click="release()" class="px-3 py-2 rounded bg-amber-600 text-white">Release</button>
+                </template>
+                <template x-if="!state.holder">
+                    <button @click="claim()" class="px-3 py-2 rounded bg-emerald-600 text-white">Claim</button>
+                </template>
+                <template x-if="state.holder && state.holder !== name && !inQueue()">
+                    <button @click="joinQueue()" class="px-3 py-2 rounded bg-slate-800 text-white">Join queue</button>
+                </template>
+                <template x-if="inQueue()">
+                    <button @click="cancelWait()" class="px-3 py-2 rounded bg-slate-500 text-white">Cancel wait</button>
+                </template>
+            </div>
+        </div>
+
+        <div class="mt-4">
+            <div class="text-sm text-slate-500 mb-1">Queue (next up →)</div>
+            <ul class="list-disc list-inside space-y-1">
+                <template x-for="q in state.queue" :key="q">
+                    <li :class="q === name ? 'font-semibold' : ''" x-text="q"></li>
+                </template>
+                <template x-if="state.queue.length === 0">
+                    <li class="text-slate-400">empty</li>
+                </template>
+            </ul>
+        </div>
+    </div>
+
+    <p class="text-xs text-slate-500">Tip: open in two browsers with different names to see realtime updates.</p>
+</div>
+
+<script>
+    function pinecone() {
+        return {
+            name: '',
+            session: 'default',
+            status: 'Disconnected',
+            es: null,
+            heartbeatTimer: null,
+            ttlTimer: null,
+            // sessions list
+            sessions: [],
+            // server state + ttl
+            state: { session: 'default', holder: null, queue: [], ttlSeconds: null, holdTtl: null },
+
+            async loadSessions() {
+                try {
+                    const r = await fetch('/sessions');
+                    const data = await r.json();
+                    this.sessions = data.sessions || [];
+                } catch {}
+            },
+            async createSession() {
+                if (!this.session) return;
+                await fetch('/sessions', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ session: this.session })
+                });
+                this.loadSessions();
+            },
+            joinSession(s) {
+                this.session = s;
+                this.connect();
+            },
+
+            connect() {
+                if (!this.name) { this.status = 'Please enter your name.'; return; }
+                if (this.es) this.es.close();
+                this.stopHeartbeat();
+                this.stopTtlTick();
+
+                this.es = new EventSource(`/events?session=${encodeURIComponent(this.session)}`);
+                this.es.addEventListener('state', (e) => {
+                    const prevHolder = this.state.holder;
+                    this.state = JSON.parse(e.data);
+                    // restart timers if holder changed
+                    if (this.state.holder !== prevHolder) {
+                        this.manageHeartbeat();
+                    }
+                    this.startTtlTick();
+                });
+                this.es.onopen = () => { this.status = `Connected as ${this.name} in "${this.session}".`; this.loadSessions(); };
+                this.es.onerror = () => this.status = 'Connection lost… retrying.';
+            },
+
+            async claim() {
+                const r = await fetch('/claim', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ name: this.name, session: this.session })
+                });
+                if (!r.ok) {
+                    const data = await r.json();
+                    this.status = data.status === 'occupied'
+                        ? `Occupied by ${data.holder}.`
+                        : `Error: ${JSON.stringify(data)}`;
+                }
+            },
+
+            async release() {
+                const r = await fetch('/release', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ name: this.name, session: this.session })
+                });
+                const data = await r.json();
+                if (!r.ok) this.status = data.error || 'Release failed';
+            },
+
+            async joinQueue() {
+                const r = await fetch('/join-queue', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ name: this.name, session: this.session })
+                });
+                const data = await r.json();
+                this.status = data.status === 'queued'
+                    ? 'Queued successfully.'
+                    : (data.status || data.error || 'Queue action result.');
+            },
+
+            async cancelWait() {
+                const r = await fetch('/cancel-wait', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ name: this.name, session: this.session })
+                });
+                const data = await r.json();
+                if (!r.ok) this.status = data.error || 'Cancel failed';
+            },
+
+            inQueue() {
+                return (this.state.queue || []).includes(this.name);
+            },
+
+            // --- Heartbeat / TTL handling ---
+            manageHeartbeat() {
+                // Only holder sends heartbeat
+                if (this.state.holder === this.name) this.startHeartbeat();
+                else this.stopHeartbeat();
+            },
+            startHeartbeat() {
+                this.stopHeartbeat();
+                this.heartbeatTimer = setInterval(async () => {
+                    try {
+                        const r = await fetch('/heartbeat', {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({ name: this.name, session: this.session })
+                        });
+                        // Optional: optimistic reset of ttl
+                        if (r.ok) {
+                            const data = await r.json();
+                            if (typeof data.ttl === 'number') this.state.ttlSeconds = data.ttl;
+                        }
+                    } catch {}
+                }, 15000); // send every 15s for HOLD_TTL=60
+            },
+            stopHeartbeat() {
+                if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+                this.heartbeatTimer = null;
+            },
+
+            startTtlTick() {
+                this.stopTtlTick();
+                this.ttlTimer = setInterval(() => {
+                    if (this.state.holder && typeof this.state.ttlSeconds === 'number' && this.state.ttlSeconds > 0) {
+                        this.state.ttlSeconds -= 1;
+                    }
+                }, 1000);
+            },
+            stopTtlTick() {
+                if (this.ttlTimer) clearInterval(this.ttlTimer);
+                this.ttlTimer = null;
+            },
+            ttlDisplay() {
+                if (typeof this.state.ttlSeconds !== 'number' || this.state.ttlSeconds < 0) return '—';
+                const s = this.state.ttlSeconds;
+                const mm = Math.floor(s / 60).toString().padStart(2, '0');
+                const ss = (s % 60).toString().padStart(2, '0');
+                return `${mm}:${ss}`;
+            },
+        }
+    }
+</script>
+</body>
+</html>
