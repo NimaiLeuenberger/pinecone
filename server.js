@@ -146,9 +146,31 @@ app.get('/events', async (req, reply) => {
 
     addClient(session, name, reply.raw);
     await broadcastState(session);
-    req.raw.on('close', () => {
+    req.raw.on('close', async () => {
         removeClient(session, reply.raw);
-        broadcastState(session);
+        try {
+            if (name) {
+                await Promise.all([
+                    redis.srem(waitersKey(session), name),
+                    redis.lrem(queueKey(session), 0, name),
+                ]);
+                const current = await redis.get(holderKey(session));
+                if (current === name) {
+                    await redis.eval(
+                        releaseScript,
+                        3,
+                        holderKey(session),
+                        queueKey(session),
+                        waitersKey(session),
+                        name,
+                        HOLD_TTL
+                    );
+                }
+            }
+        } catch (e) {
+            req.log.error(e);
+        }
+        await broadcastState(session);
     });
 });
 
