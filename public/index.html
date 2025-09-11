@@ -19,7 +19,7 @@
             <div class="text-sm font-medium mt-3 mb-1">New session</div>
             <div class="flex gap-2">
                 <input x-model="session" placeholder="default" class="w-full border rounded px-3 py-2" />
-                <input x-model="sessionIcon" placeholder="🌲" class="w-16 border rounded px-3 py-2 text-center" />
+                <input x-model="sessionIcon" class="w-16 border rounded px-3 py-2 text-center" />
                 <button @click="createSession()" class="px-3 py-2 rounded bg-slate-700 text-white">Create</button>
             </div>
             <p class="text-sm text-slate-600 mt-2" x-text="status"></p>
@@ -97,8 +97,6 @@
             </div>
         </div>
     </div>
-
-    <p class="text-xs text-slate-500">Tip: open in two browsers with different names to see realtime updates.</p>
 </div>
 
 <script>
