@@ -46,43 +46,53 @@
 
     <!-- Cone panel -->
     <div class="bg-white rounded-xl shadow p-4 mb-4">
-        <div class="flex items-center justify-between">
-            <div>
-                <div class="text-sm text-slate-500">Current holder</div>
-                <div class="text-xl font-semibold" x-text="state.holder || '— none —'"></div>
+        <div class="flex items-start justify-between">
+            <div class="flex-1">
+                <div class="text-sm text-slate-500 mb-1">Participants</div>
+                <div class="flex items-center gap-2">
+                    <template x-if="state.holder">
+                        <div class="relative" :title="state.holder">
+                            <div class="w-10 h-10 rounded-full bg-emerald-200 flex items-center justify-center text-lg"
+                                 :class="state.holder === name ? 'ring-2 ring-emerald-600' : ''">
+                                <span x-text="state.holder.charAt(0).toUpperCase()"></span>
+                            </div>
+                            <div class="absolute -top-1 -right-1">🌲</div>
+                        </div>
+                    </template>
+                    <template x-for="(q, i) in state.queue" :key="q">
+                        <div class="relative" :title="q">
+                            <div class="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-lg"
+                                 :class="q === name ? 'ring-2 ring-slate-600' : ''">
+                                <span x-text="q.charAt(0).toUpperCase()"></span>
+                            </div>
+                            <div class="absolute -top-1 -right-1 bg-slate-800 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center" x-text="i + 1"></div>
+                        </div>
+                    </template>
+                    <template x-if="!state.holder && state.queue.length === 0">
+                        <div class="text-slate-400">empty</div>
+                    </template>
+                </div>
                 <template x-if="state.holder">
-                    <div class="text-sm text-slate-600 mt-1">
+                    <div class="text-sm text-slate-600 mt-2">
                         <span>Timeout:</span>
                         <span x-text="ttlDisplay()"></span>
                     </div>
                 </template>
             </div>
-            <div class="space-x-2">
+            <div class="space-y-2 ml-4">
                 <template x-if="state.holder === name">
-                    <button @click="release()" class="px-3 py-2 rounded bg-amber-600 text-white">Release</button>
+                    <button @click="release()" class="px-3 py-2 rounded bg-amber-600 text-white w-full">Release</button>
                 </template>
                 <template x-if="!state.holder">
-                    <button @click="claim()" class="px-3 py-2 rounded bg-emerald-600 text-white">Claim</button>
+                    <button @click="claim()" class="px-3 py-2 rounded bg-emerald-600 text-white w-full">Claim</button>
                 </template>
                 <template x-if="state.holder && state.holder !== name && !inQueue()">
-                    <button @click="joinQueue()" class="px-3 py-2 rounded bg-slate-800 text-white">Join queue</button>
+                    <button @click="joinQueue()" class="px-3 py-2 rounded bg-slate-800 text-white w-full">Join queue</button>
                 </template>
                 <template x-if="inQueue()">
-                    <button @click="cancelWait()" class="px-3 py-2 rounded bg-slate-500 text-white">Cancel wait</button>
+                    <button @click="cancelWait()" class="px-3 py-2 rounded bg-slate-500 text-white w-full">Cancel wait</button>
                 </template>
             </div>
-        </div>
-
-        <div class="mt-4">
-            <div class="text-sm text-slate-500 mb-1">Queue (next up →)</div>
-            <ul class="list-disc list-inside space-y-1">
-                <template x-for="q in state.queue" :key="q">
-                    <li :class="q === name ? 'font-semibold' : ''" x-text="q"></li>
-                </template>
-                <template x-if="state.queue.length === 0">
-                    <li class="text-slate-400">empty</li>
-                </template>
-            </ul>
         </div>
     </div>
 
