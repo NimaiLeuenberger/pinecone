@@ -50,26 +50,25 @@
             <div class="flex-1">
                 <div class="text-sm text-slate-500 mb-1">Participants</div>
                 <div class="flex items-center gap-2">
-                    <template x-if="state.holder">
-                        <div class="relative" :title="state.holder">
-                            <div class="w-10 h-10 rounded-full bg-emerald-200 flex items-center justify-center text-lg"
-                                 :class="state.holder === name ? 'ring-2 ring-emerald-600' : ''">
-                                <span x-text="state.holder.charAt(0).toUpperCase()"></span>
-                            </div>
-                            <div class="absolute -top-1 -right-1">🌲</div>
-                        </div>
-                    </template>
-                    <template x-for="(q, i) in state.queue" :key="q">
-                        <div class="relative" :title="q">
-                            <div class="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-lg"
-                                 :class="q === name ? 'ring-2 ring-slate-600' : ''">
-                                <span x-text="q.charAt(0).toUpperCase()"></span>
-                            </div>
-                            <div class="absolute -top-1 -right-1 bg-slate-800 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center" x-text="i + 1"></div>
-                        </div>
-                    </template>
-                    <template x-if="!state.holder && state.queue.length === 0">
+                    <template x-if="orderedParticipants().length === 0">
                         <div class="text-slate-400">empty</div>
+                    </template>
+                    <template x-for="p in orderedParticipants()" :key="p.name">
+                        <div class="relative" :title="p.name">
+                            <div class="w-10 h-10 rounded-full flex items-center justify-center text-lg"
+                                 :class="[
+                                    p.type === 'holder' ? 'bg-emerald-200' : 'bg-slate-200',
+                                    p.name === name ? (p.type === 'holder' ? 'ring-2 ring-emerald-600' : 'ring-2 ring-slate-600') : ''
+                                 ]">
+                                <span x-text="p.name.charAt(0).toUpperCase()"></span>
+                            </div>
+                            <template x-if="p.type === 'holder'">
+                                <div class="absolute -top-1 -right-1">🌲</div>
+                            </template>
+                            <template x-if="p.type === 'queue'">
+                                <div class="absolute -top-1 -right-1 bg-slate-800 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center" x-text="p.pos"></div>
+                            </template>
+                        </div>
                     </template>
                 </div>
                 <template x-if="state.holder">
@@ -111,7 +110,7 @@
             // sessions list
             sessions: [],
             // server state + ttl
-            state: { session: 'default', holder: null, queue: [], ttlSeconds: null, holdTtl: null },
+            state: { session: 'default', holder: null, queue: [], ttlSeconds: null, holdTtl: null, participants: [] },
 
             async loadSessions() {
                 try {
@@ -140,7 +139,7 @@
                 this.stopHeartbeat();
                 this.stopTtlTick();
 
-                this.es = new EventSource(`/events?session=${encodeURIComponent(this.session)}`);
+                this.es = new EventSource(`/events?session=${encodeURIComponent(this.session)}&name=${encodeURIComponent(this.name)}`);
                 this.es.addEventListener('state', (e) => {
                     const prevHolder = this.state.holder;
                     this.state = JSON.parse(e.data);
@@ -202,6 +201,21 @@
 
             inQueue() {
                 return (this.state.queue || []).includes(this.name);
+            },
+
+            orderedParticipants() {
+                const list = [];
+                if (this.state.holder) {
+                    list.push({ name: this.state.holder, type: 'holder' });
+                }
+                (this.state.queue || []).forEach((q, i) => {
+                    list.push({ name: q, type: 'queue', pos: i + 1 });
+                });
+                const others = (this.state.participants || [])
+                    .filter((p) => p !== this.state.holder && !(this.state.queue || []).includes(p))
+                    .sort();
+                others.forEach((o) => list.push({ name: o, type: 'other' }));
+                return list;
             },
 
             // --- Heartbeat / TTL handling ---

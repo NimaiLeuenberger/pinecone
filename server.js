@@ -42,28 +42,36 @@ async function getState(session) {
         .exec();
     // ttl: -2 (no key), -1 (no expire), >=0 seconds left
     const ttlSeconds = typeof ttl === 'number' && ttl >= 0 ? ttl : null;
-    return { session, holder, queue, ttlSeconds, holdTtl: HOLD_TTL };
+    const participants = Array.from(
+        new Set(clients.get(session)?.values() || [])
+    );
+    return { session, holder, queue, ttlSeconds, holdTtl: HOLD_TTL, participants };
 }
 
-// SSE clients (in-memory)
-const clients = new Map(); // session -> Set(res)
-function addClient(session, res) {
-    if (!clients.has(session)) clients.set(session, new Set());
-    clients.get(session).add(res);
+// SSE clients + participants (in-memory)
+// Map of session -> Map(res -> name)
+const clients = new Map();
+function addClient(session, name, res) {
+    if (!clients.has(session)) clients.set(session, new Map());
+    clients.get(session).set(res, name);
 }
 function removeClient(session, res) {
     clients.get(session)?.delete(res);
+    if (clients.get(session)?.size === 0) clients.delete(session);
 }
 async function broadcastState(session) {
     const state = await getState(session);
     const payload = `event: state\ndata: ${JSON.stringify(state)}\n\n`;
-    clients.get(session)?.forEach((res) => res.write(payload));
+    const sessionClients = clients.get(session);
+    if (sessionClients) {
+        for (const res of sessionClients.keys()) res.write(payload);
+    }
 }
 
 // keep-alive for SSE
 setInterval(() => {
-    for (const set of clients.values()) {
-        for (const res of set) res.write(': ping\n\n');
+    for (const sessionMap of clients.values()) {
+        for (const res of sessionMap.keys()) res.write(': ping\n\n');
     }
 }, 15000);
 
@@ -114,6 +122,7 @@ return ""
 // SSE stream
 app.get('/events', async (req, reply) => {
     const session = (req.query.session || DEFAULT_SESSION).toString();
+    const name = (req.query.name || '').toString();
     await markSession(session);
     reply.raw.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -122,9 +131,12 @@ app.get('/events', async (req, reply) => {
     });
     reply.raw.flushHeaders();
 
-    addClient(session, reply.raw);
-    reply.raw.write(`event: state\ndata: ${JSON.stringify(await getState(session))}\n\n`);
-    req.raw.on('close', () => removeClient(session, reply.raw));
+    addClient(session, name, reply.raw);
+    await broadcastState(session);
+    req.raw.on('close', () => {
+        removeClient(session, reply.raw);
+        broadcastState(session);
+    });
 });
 
 // State (debug)
