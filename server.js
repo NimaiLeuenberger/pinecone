@@ -7,7 +7,7 @@ const fastifyStatic = require('@fastify/static');
 const fastifyCors = require('@fastify/cors');
 const Redis = require('ioredis');
 
-const PORT = parseInt(process.env.PORT || '3000', 10);
+const PORT = parseInt(process.env.PORT || '8080', 10);
 const DEFAULT_SESSION = process.env.DEFAULT_SESSION || 'default';
 const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
 const HOLD_TTL = parseInt(process.env.HOLD_TTL || '60', 10); // seconds
@@ -244,6 +244,14 @@ app.get('/', async (_req, reply) => {
     );
 });
 
+// Liveness: process is up; Readiness: Redis reachable
+app.get('/healthz', async (_req, reply) => reply.send({ ok: true }));
+app.get('/readyz', async (_req, reply) => {
+    try { await redis.ping(); reply.send({ ok: true }); }
+    catch { reply.code(500).send({ ok: false }); }
+});
+
+
 // --- Watchdog: handles auto-assign on expiry and broadcasts empties ---
 async function watchOnce() {
     try {
@@ -278,6 +286,13 @@ async function watchOnce() {
     }
 }
 setInterval(watchOnce, WATCH_INTERVAL_MS);
+
+const close = async () => {
+    try { await app.close(); await redis.quit(); }
+    finally { process.exit(0); }
+};
+process.on('SIGTERM', close);
+process.on('SIGINT', close);
 
 app.listen({ port: PORT, host: '0.0.0.0' })
     .then(() => app.log.info(`pinecone running on http://localhost:${PORT}`))
