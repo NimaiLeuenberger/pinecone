@@ -33,6 +33,13 @@ async function markSession(session) {
     await redis.sadd(sessionsSetKey, session);
 }
 
+async function sessionExists(session) {
+    return (await redis.sismember(sessionsSetKey, session)) === 1;
+}
+
+// ensure default session exists
+markSession(DEFAULT_SESSION).catch(() => {});
+
 async function getState(session) {
     const [[, holder], [, queue], [, ttl]] = await redis
         .multi()
@@ -123,7 +130,7 @@ return ""
 app.get('/events', async (req, reply) => {
     const session = (req.query.session || DEFAULT_SESSION).toString();
     const name = (req.query.name || '').toString();
-    await markSession(session);
+    if (!(await sessionExists(session))) return reply.code(404).send();
     reply.raw.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
@@ -142,6 +149,7 @@ app.get('/events', async (req, reply) => {
 // State (debug)
 app.get('/state', async (req, reply) => {
     const session = (req.query.session || DEFAULT_SESSION).toString();
+    if (!(await sessionExists(session))) return reply.code(404).send({ error: 'no_session' });
     reply.send(await getState(session));
 });
 
@@ -160,11 +168,25 @@ app.post('/sessions', async (req, reply) => {
     reply.send({ ok: true });
 });
 
+// Delete a session
+app.delete('/sessions/:session', async (req, reply) => {
+    const session = req.params.session.toString();
+    if (!(await sessionExists(session))) return reply.code(404).send({ error: 'no_session' });
+    await redis.del(holderKey(session), queueKey(session), waitersKey(session));
+    await redis.srem(sessionsSetKey, session);
+    const sessionClients = clients.get(session);
+    if (sessionClients) {
+        for (const res of sessionClients.keys()) res.end();
+        clients.delete(session);
+    }
+    reply.send({ ok: true });
+});
+
 // Claim if free (sets TTL)
 app.post('/claim', async (req, reply) => {
     const { name, session = DEFAULT_SESSION } = req.body || {};
     if (!name) return reply.code(400).send({ error: 'name required' });
-    await markSession(session);
+    if (!(await sessionExists(session))) return reply.code(404).send({ error: 'no_session' });
 
     const ok = await redis.set(holderKey(session), name, 'NX', 'EX', HOLD_TTL);
     if (ok === 'OK') {
@@ -180,7 +202,7 @@ app.post('/claim', async (req, reply) => {
 app.post('/join-queue', async (req, reply) => {
     const { name, session = DEFAULT_SESSION } = req.body || {};
     if (!name) return reply.code(400).send({ error: 'name required' });
-    await markSession(session);
+    if (!(await sessionExists(session))) return reply.code(404).send({ error: 'no_session' });
 
     const current = await redis.get(holderKey(session));
     if (current === name) return reply.code(400).send({ error: 'already_holder' });
@@ -198,7 +220,7 @@ app.post('/join-queue', async (req, reply) => {
 app.post('/cancel-wait', async (req, reply) => {
     const { name, session = DEFAULT_SESSION } = req.body || {};
     if (!name) return reply.code(400).send({ error: 'name required' });
-    await markSession(session);
+    if (!(await sessionExists(session))) return reply.code(404).send({ error: 'no_session' });
 
     await Promise.all([
         redis.srem(waitersKey(session), name),
@@ -212,6 +234,7 @@ app.post('/cancel-wait', async (req, reply) => {
 app.post('/heartbeat', async (req, reply) => {
     const { name, session = DEFAULT_SESSION } = req.body || {};
     if (!name) return reply.code(400).send({ error: 'name required' });
+    if (!(await sessionExists(session))) return reply.code(404).send({ error: 'no_session' });
 
     const current = await redis.get(holderKey(session));
     if (current !== name) return reply.code(403).send({ error: 'not_holder' });
@@ -226,7 +249,7 @@ app.post('/heartbeat', async (req, reply) => {
 app.post('/release', async (req, reply) => {
     const { name, session = DEFAULT_SESSION } = req.body || {};
     if (!name) return reply.code(400).send({ error: 'name required' });
-    await markSession(session);
+    if (!(await sessionExists(session))) return reply.code(404).send({ error: 'no_session' });
 
     try {
         const result = await redis.eval(
